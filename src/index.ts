@@ -6,6 +6,19 @@ import { registerIndexTools } from './index-tools.js'
 import { createRateLimiter } from './rate-limit.js'
 import { registerCalendarTools } from './tools.js'
 
+function jsonRpcError(code: number, message: string) {
+  return { jsonrpc: '2.0' as const, error: { code, message }, id: null }
+}
+
+function isJsonArray(bytes: Uint8Array) {
+  if (bytes.byteLength === 0) return false
+  try {
+    return Array.isArray(JSON.parse(new TextDecoder().decode(bytes)))
+  } catch {
+    return false
+  }
+}
+
 export function createApp(options: {
   calendarClient?: ReturnType<typeof createCalendarClient>
   indexClient?: ReturnType<typeof createIndexClient>
@@ -35,6 +48,12 @@ export function createApp(options: {
   app.get('/health', (context) => context.json({ status: 'ok' }))
   app.all('/mcp', async (context) => {
     const request = context.req.raw
+    if (request.method !== 'POST') {
+      return context.json(jsonRpcError(-32000, 'Method not allowed.'), 405, {
+        Allow: 'POST',
+        'Cache-Control': 'no-store',
+      })
+    }
     const origin = request.headers.get('origin')
     if (origin && origin !== new URL(request.url).origin) {
       return context.json({ error: 'invalid_origin' }, 403)
@@ -46,7 +65,20 @@ export function createApp(options: {
         'Cache-Control': 'no-store',
       })
     }
-    return handler(request)
+    const body = new Uint8Array(await request.arrayBuffer())
+    if (isJsonArray(body)) {
+      return context.json(
+        jsonRpcError(-32600, 'Invalid Request: JSON-RPC batch requests are not supported.'),
+        400,
+        { 'Cache-Control': 'no-store' },
+      )
+    }
+    return handler(new Request(request.url, {
+      method: request.method,
+      headers: request.headers,
+      body,
+      signal: request.signal,
+    }))
   })
   return app
 }
