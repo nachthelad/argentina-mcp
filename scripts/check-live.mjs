@@ -20,12 +20,47 @@ async function checkDeadline(client) {
   }))
 }
 
+async function checkIndexes(client) {
+  const indexInput = { index: 'UVA', date: '2016-04-01' }
+  const indexResult = await client.callTool({ name: 'get_index', arguments: indexInput })
+  assert.equal(indexResult.isError ?? false, false)
+  const uva = indexResult.structuredContent
+  assert.equal(uva.data.index, 'UVA')
+  assert.equal(uva.data.observations[0]?.value, '14.05')
+  assert.match(uva.source_url, /^https:\/\/(?:www\.)?datos\.gob\.ar\//)
+  console.log(JSON.stringify({
+    tool: 'get_index',
+    input: indexInput,
+    result: { data: uva.data, source_url: uva.source_url, legal_reference: uva.legal_reference, sources: uva.sources },
+  }))
+
+  const adjustInput = { index: 'IPC', amount: '10000.00', from: '2016-12', to: '2017-01' }
+  const adjustResult = await client.callTool({ name: 'adjust_amount_by_index', arguments: adjustInput })
+  assert.equal(adjustResult.isError ?? false, false)
+  const adjusted = adjustResult.structuredContent
+  assert.equal(adjusted.data.index, 'IPC')
+  assert.equal(adjusted.data.adjusted_amount, '10158.59')
+  assert.match(adjusted.source_url, /^https:\/\/(?:www\.)?datos\.gob\.ar\//)
+  console.log(JSON.stringify({
+    tool: 'adjust_amount_by_index',
+    input: adjustInput,
+    result: {
+      data: adjusted.data,
+      source_url: adjusted.source_url,
+      legal_reference: adjusted.legal_reference,
+      sources: adjusted.sources,
+    },
+  }))
+}
+
 export async function checkLive(url, options) {
   const client = new Client({ name: 'argentina-mcp-smoke', version: '0.1.0' })
   try {
     await client.connect(new StreamableHTTPClientTransport(new URL(url), options))
     const { tools } = await client.listTools()
-    assert.ok(tools.some(({ name }) => name === 'is_business_day'))
+    for (const required of ['is_business_day', 'get_index', 'adjust_amount_by_index']) {
+      assert.ok(tools.some(({ name }) => name === required), `Expected tool ${required} to be listed.`)
+    }
     if (process.env.MCP_SMOKE_DEADLINE === '1') {
       await checkDeadline(client)
       return
@@ -39,6 +74,7 @@ export async function checkLive(url, options) {
       assert.match(source_url, calendar === 'banking' ? /^https:\/\/www\.bcra\.gob\.ar\// : /^https:\/\/www\.argentina\.gob\.ar\//)
       console.log(JSON.stringify({ tool: 'is_business_day', input, result: { data, source_url, legal_reference, sources } }))
     }
+    await checkIndexes(client)
   } finally {
     await client.close()
   }

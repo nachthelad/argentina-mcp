@@ -258,6 +258,112 @@ describe('index tools', () => {
       server.close()
     }
   })
+
+  it.each([
+    ['daily date (UVA)', { name: 'get_index', arguments: { index: 'UVA', date: '2016-04-01' } }],
+    ['month period (IPC)', { name: 'get_index', arguments: { index: 'IPC', period: '2017-01' } }],
+    ['regional IPC range', { name: 'get_index', arguments: { index: 'IPC-PATAGONIA', from: '2020-01', to: '2024-12' } }],
+    ['CER multi-year range', { name: 'get_index', arguments: { index: 'CER', from: '2020-01-01', to: '2025-12-31' } }],
+    ['UVI leap day', { name: 'get_index', arguments: { index: 'UVI', date: '2024-02-29' } }],
+    ['integer amount', { name: 'adjust_amount_by_index', arguments: { index: 'CER', amount: '10000', from: '2020-01-01', to: '2024-06-01' } }],
+    ['decimal amount', { name: 'adjust_amount_by_index', arguments: { index: 'IPC-GBA', amount: '1234.56', from: '2020-01', to: '2024-06' } }],
+    ['max 15-digit 6-decimal amount', { name: 'adjust_amount_by_index', arguments: { index: 'UVA', amount: '999999999999999.999999', from: '2020-01-01', to: '2021-01-01' } }],
+    ['reverse deflation adjustment', { name: 'adjust_amount_by_index', arguments: { index: 'IPC', amount: '10158.59', from: '2017-01', to: '2016-12' } }],
+  ])('accepts valid legacy and boundary input: %s', async (_label, call) => {
+    const upstream = vi.fn<typeof fetch>(async (input) => {
+      const url = new URL(String(input))
+      if (url.pathname.includes('/on/')) {
+        const index = url.pathname.split('/')[3] ?? 'UVA'
+        const date = url.pathname.split('/')[5] ?? '2016-04-01'
+        return Response.json({
+          code: index, frequency: 'daily', date, value: '14.05',
+          importedAt: '2026-11-17T18:00:00.000Z', source: monetary,
+        })
+      }
+      if (url.pathname === '/v1/adjust') {
+        const index = url.searchParams.get('index') ?? 'IPC'
+        const amount = url.searchParams.get('amount') ?? '10000'
+        const from = url.searchParams.get('from') ?? '2016-12'
+        const to = url.searchParams.get('to') ?? '2017-01'
+        const toLevel = (value: string) => value.length === 7 ? { period: value, value: '100.0' } : { date: value, value: '100.0' }
+        return Response.json({
+          index, amount, factor: '1', adjustedAmount: '10000.00',
+          from: toLevel(from), to: toLevel(to), source: ipcSource,
+        })
+      }
+      const index = url.pathname.split('/')[3] ?? 'CER'
+      const from = url.searchParams.get('from') ?? '2020-01-01'
+      return Response.json({
+        code: index, frequency: index.startsWith('IPC') ? 'monthly' : 'daily', source: ipcSource,
+        observations: [{ date: from, value: '100.0', importedAt: '2026-11-17T18:00:00.000Z' }],
+      })
+    })
+    await withMcp(upstream, async (client) => {
+      const result = await client.callTool(call)
+      expect(result.isError ?? false, JSON.stringify(result.content)).toBe(false)
+      expect(upstream).toHaveBeenCalledOnce()
+    })
+  })
+
+  it('accepts the maximum 3660-day get_index range with 3661 daily observations', async () => {
+    const startMs = Date.UTC(2016, 0, 1)
+    const observations = Array.from({ length: 3661 }, (_, offset) => {
+      const date = new Date(startMs + offset * 86_400_000).toISOString().slice(0, 10)
+      return { date, value: '10.00', importedAt: '2026-11-17T18:00:00.000Z' }
+    })
+    const upstream = vi.fn<typeof fetch>(async () => Response.json({
+      code: 'CER', frequency: 'daily', source: monetary, observations,
+    }))
+    await withMcp(upstream, async (client) => {
+      const result = await client.callTool({
+        name: 'get_index',
+        arguments: { index: 'CER', from: '2016-01-01', to: '2026-01-08' },
+      })
+      expect(result.isError ?? false, JSON.stringify(result.content)).toBe(false)
+      const parsed = getIndexOutput.parse(result.structuredContent)
+      expect(parsed.data.observations).toHaveLength(3661)
+      expect(upstream).toHaveBeenCalledOnce()
+    })
+  })
+
+  it.each([
+    ['impossible date 2026-02-31', { name: 'get_index', arguments: { index: 'CER', from: '2026-02-01', to: '2026-02-31' } }],
+    ['non-leap Feb 29', { name: 'get_index', arguments: { index: 'CER', from: '2025-02-01', to: '2025-02-29' } }],
+    ['invalid month 2026-13', { name: 'get_index', arguments: { index: 'IPC', period: '2026-13' } }],
+    ['year below 1900', { name: 'get_index', arguments: { index: 'CER', from: '1000-01-01', to: '1000-02-01' } }],
+    ['year above 2100', { name: 'get_index', arguments: { index: 'IPC', from: '2026-01', to: '9999-12' } }],
+    ['adjust impossible date', { name: 'adjust_amount_by_index', arguments: { index: 'CER', amount: '100', from: '2026-02-31', to: '2026-03-01' } }],
+    ['adjust 16-digit amount', { name: 'adjust_amount_by_index', arguments: { index: 'CER', amount: '1000000000000000', from: '2020-01-01', to: '2020-02-01' } }],
+    ['adjust 7-decimal amount', { name: 'adjust_amount_by_index', arguments: { index: 'CER', amount: '100.1234567', from: '2020-01-01', to: '2020-02-01' } }],
+    ['adjust zero amount', { name: 'adjust_amount_by_index', arguments: { index: 'CER', amount: '0.00', from: '2020-01-01', to: '2020-02-01' } }],
+    ['get_index unknown key', { name: 'get_index', arguments: { index: 'CER', date: '2020-01-01', extra: true } }],
+    ['adjust unknown key', { name: 'adjust_amount_by_index', arguments: { index: 'CER', amount: '100', from: '2020-01-01', to: '2020-02-01', extra: 1 } }],
+  ])('rejects invalid input before reaching upstream: %s', async (_label, call) => {
+    const upstream = vi.fn<typeof fetch>()
+    await withMcp(upstream, async (client) => {
+      const result = await client.callTool(call)
+      expect(result.isError).toBe(true)
+      expect(upstream).not.toHaveBeenCalled()
+    })
+  })
+
+  it.each([
+    ['from > to (dates)', { index: 'CER', from: '2026-02-01', to: '2026-01-01' }],
+    ['from > to (months)', { index: 'IPC', from: '2026-02', to: '2026-01' }],
+    ['11-year range', { index: 'CER', from: '2015-01-01', to: '2026-01-01' }],
+    ['3661-day range (1 day over cap)', { index: 'CER', from: '2016-01-01', to: '2026-01-09' }],
+  ])('returns IndexError invalid_date for get_index %s without calling upstream', async (_label, arguments_) => {
+    const upstream = vi.fn<typeof fetch>()
+    await withMcp(upstream, async (client) => {
+      const result = await client.callTool({ name: 'get_index', arguments: arguments_ })
+      expect(result.isError).toBe(true)
+      const content = result.content as Array<{ type: string; text: string }>
+      const payload = JSON.parse(content[0]?.text ?? '{}')
+      expect(payload.error.code).toBe('invalid_date')
+      expect(payload.error.message).toMatch(/from|3660/i)
+      expect(upstream).not.toHaveBeenCalled()
+    })
+  })
 })
 
 describe('adjustment properties', () => {

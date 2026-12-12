@@ -15,7 +15,7 @@ jobs:
       MCP_PUBLISHER_RELEASE: v1.8.16
       MCP_PUBLISHER_SHA256: 6e2f799550cf843c6fd3350498d56cc49be3dc0af1e6237eb0e6435c7a9d5c05
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
       - name: Verify release and install registry publisher
@@ -33,6 +33,7 @@ jobs:
           MCP_REGISTRY_PRIVATE_KEY: ${{ secrets.MCP_REGISTRY_PRIVATE_KEY }}
         run: |
           set -euo pipefail
+          set +x
           if [ -z "${MCP_REGISTRY_PRIVATE_KEY:-}" ]; then
             echo "MCP_REGISTRY_PRIVATE_KEY is unset" >&2
             exit 1
@@ -42,5 +43,6 @@ jobs:
             echo "MCP_REGISTRY_PRIVATE_KEY must be a 64-character hex Ed25519 seed" >&2
             exit 1
           fi
-          ./mcp-publisher login dns --domain ignacioventura.com.ar --private-key "$key"
+          # mcp-publisher v1.8.16 reads MCP_PRIVATE_KEY from the environment, keeping the key off process argv.
+          MCP_PRIVATE_KEY="$key" ./mcp-publisher login dns --domain ignacioventura.com.ar
           ./mcp-publisher publish

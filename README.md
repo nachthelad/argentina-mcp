@@ -11,12 +11,12 @@ El endpoint usa Streamable HTTP. Podés conectarte sin cuenta ni API key en `htt
 | `next_business_day` | `date`, `jurisdiction` y `calendar`. Devuelve el primer hábil posterior a la fecha. |
 | `add_business_days` | `date`, `days`, `jurisdiction` y `calendar`. Para retroceder, ingresá un número negativo. |
 | `judicial_deadline` | `notification_date`, `days` positivos y `jurisdiction`. Informa el fuero y el plazo de gracia. |
-| `get_index` | `index` y `date` (AAAA-MM-DD), `period` (AAAA-MM) o `from` y `to`. Cubre CER, UVA, UVI, el IPC nacional y los seis IPC regionales. ICL no está disponible. |
-| `adjust_amount_by_index` | `index`, `amount` como texto decimal, `from` y `to`. Devuelve el monto ajustado a centavos. |
+| `get_index` | `index` y `date` (AAAA-MM-DD), `period` (AAAA-MM) o `from` y `to` (`from <= to`, rango máximo de 3660 días, años entre 1900 y 2100). Cubre CER, UVA, UVI, el IPC nacional y los seis IPC regionales. ICL no está disponible. |
+| `adjust_amount_by_index` | `index`, `amount` como texto decimal positivo (hasta 15 dígitos enteros y 6 decimales), `from` y `to` (fechas o meses válidos entre 1900 y 2100). Devuelve el monto ajustado a centavos. |
 
 Usá `AR` para Nación, `AR-C` para CABA o `AR-B` para provincia de Buenos Aires. Por ejemplo, el 23 de marzo de 2026 es hábil para el calendario general nacional e inhábil para el bancario. La UVA del 1 de abril de 2016 es 14,05. Diez mil pesos de diciembre de 2016 equivalen a 10.158,59 en enero de 2017 según el IPC nacional.
 
-Hay un límite de 60 solicitudes por minuto por IP. Si tu cliente recibe un HTTP 429, esperá los segundos indicados en `Retry-After`. Los clientes alojados pueden compartir una IP de salida.
+Hay un límite de 60 solicitudes por minuto por IP (las direcciones IPv6 se agrupan por prefijo `/64`; si no se puede identificar la IP de origen, aplica un cupo compartido más estricto de 20 solicitudes por minuto). Si tu cliente recibe un HTTP 429, esperá los segundos indicados en `Retry-After`. Los clientes alojados pueden compartir una IP de salida. Para `get_index`, los rangos deben cumplir `from <= to` con un máximo de 3660 días (~10 años); para `adjust_amount_by_index`, `amount` admite hasta 15 dígitos enteros y 6 decimales.
 
 ## Conectá tu cliente
 
