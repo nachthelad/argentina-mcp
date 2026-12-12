@@ -1,13 +1,20 @@
+import { randomUUID } from 'node:crypto'
 import { Hono } from 'hono'
 import { createMcpHandler } from 'mcp-handler'
+import packageJson from '../package.json' with { type: 'json' }
 import { createCalendarClient } from './calendar-client.js'
 import { createIndexClient } from './index-client.js'
 import { registerIndexTools } from './index-tools.js'
 import { createRateLimiter } from './rate-limit.js'
-import { registerCalendarTools } from './tools.js'
+import { defaultLogError, registerCalendarTools, type ErrorLogger } from './tools.js'
 
 const MAX_MCP_BODY_BYTES = 32 * 1024
 const DEFAULT_BODY_READ_TIMEOUT_MS = 5000
+
+export const SERVER_INFO = {
+  name: 'argentina-mcp',
+  version: packageJson.version,
+} as const
 
 type BodyReadResult =
   | { ok: true; body: Uint8Array<ArrayBuffer> }
@@ -89,9 +96,11 @@ export function createApp(options: {
   indexClient?: ReturnType<typeof createIndexClient>
   retryAfter?: ReturnType<typeof createRateLimiter>
   bodyReadTimeoutMs?: number
+  logError?: ErrorLogger
 } = {}) {
   const app = new Hono()
   const bodyReadTimeoutMs = options.bodyReadTimeoutMs ?? DEFAULT_BODY_READ_TIMEOUT_MS
+  const logError = options.logError ?? defaultLogError
   const calendarClient = options.calendarClient ?? createCalendarClient({
     baseUrl: process.env.FERIADOS_API_BASE_URL,
     secret: process.env.FERIADOS_API_INTERNAL_SECRET,
@@ -106,10 +115,21 @@ export function createApp(options: {
     environment: process.env.VERCEL_ENV,
   })
   const handler = createMcpHandler((server) => {
-    registerCalendarTools(server, calendarClient)
-    registerIndexTools(server, indexClient)
+    registerCalendarTools(server, calendarClient, { logError })
+    registerIndexTools(server, indexClient, { logError })
   }, {
-    serverInfo: { name: 'argentina-mcp', version: '0.2.1' },
+    serverInfo: SERVER_INFO,
+  })
+
+  app.onError((error, context) => {
+    const requestId = context.req.header('x-vercel-id') ?? randomUUID()
+    const errorType = error instanceof Error ? error.name : 'UnknownError'
+    logError({ event: 'request_error', request_id: requestId, error_type: errorType })
+    return context.json(
+      jsonRpcError(-32603, `Internal error. Reference: ${requestId}`),
+      500,
+      { 'Cache-Control': 'no-store' },
+    )
   })
 
   app.get('/health', (context) => context.json({ status: 'ok' }))
