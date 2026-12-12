@@ -34,6 +34,8 @@ Hay un límite de 60 solicitudes por minuto por IP. Si tu cliente recibe un HTTP
 }
 ```
 
+El endpoint procesa mensajes JSON-RPC individuales; los lotes JSON-RPC no están soportados.
+
 ## Desarrollo local
 
 Con Node.js 22 y pnpm, corré `pnpm install` y `pnpm dev`. Para consultar datos, configurá `FERIADOS_API_BASE_URL` e `INDICES_API_BASE_URL` en `.env.local`. Si usás los orígenes de Vercel, configurá también `FERIADOS_API_INTERNAL_SECRET` e `INDICES_API_INTERNAL_SECRET`. Podés correr las pruebas con `pnpm test`.

@@ -8,6 +8,8 @@ Every successful tool response includes `data`, `source_url`, `legal_reference`,
 
 Vercel connects an Upstash Redis Free instance and injects `KV_REST_API_URL` and `KV_REST_API_TOKEN`. A fixed 60-second window starts on the first request from each IP. Redis counts requests atomically across instances. The 61st request during the window receives HTTP 429 and a `Retry-After` value in seconds. A Redis error or a timeout of 500 ms lets the request continue and logs `rate_limiter_unavailable` with a request ID and error type.
 
+`/mcp` accepts only `POST` requests and answers any other method with HTTP 405 (`Allow: POST`) before the `Origin` check and rate limiter. After the `Origin` check and rate limiter, it caps request bodies at 32 KiB (HTTP 413), cancels slow body reads after 5 seconds (HTTP 408), and rejects JSON-RPC batch arrays (HTTP 400). Because those body checks run after the rate limiter, oversized, timed-out, and batched `POST` requests each consume one rate-limit unit.
+
 Run `pnpm lint`, `pnpm typecheck`, `pnpm test`, and `pnpm build` before merging. Run `pnpm test:properties` against a local feriados-ar-api instance for calendar changes. After Vercel serves the merged revision, run `pnpm smoke https://argentina-mcp.ignacioventura.com.ar/mcp`. `https://argentina-mcp.nachthelad.com.ar/mcp` and `https://argentina-mcp.vercel.app/mcp` still serve the same deployment. Setting `MCP_SMOKE_DEADLINE=1` runs the judicial deadline example instead.
 
 ## Registry release
