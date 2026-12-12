@@ -117,4 +117,74 @@ describe('/mcp transport security', () => {
     expect(response.status).toBe(200)
     expect(upstream).toHaveBeenCalledOnce()
   })
+
+  it('rejects oversized /mcp POST payloads with 413 when Content-Length exceeds limit', async () => {
+    const upstream = calendarFixture()
+    const app = createApp({
+      calendarClient: createCalendarClient({
+        baseUrl: 'https://origin.example/',
+        secret: 'fixture-secret',
+        fetch: upstream,
+      }),
+      retryAfter: async () => undefined,
+    })
+
+    const oversized = JSON.stringify({
+      ...toolCallPayload(1),
+      padding: 'a'.repeat(32 * 1024 + 1),
+    })
+    const response = await app.request('/mcp', {
+      method: 'POST',
+      headers: { ...mcpHeaders, 'content-length': String(Buffer.byteLength(oversized)) },
+      body: oversized,
+    })
+
+    expect(response.status).toBe(413)
+    expect(response.headers.get('cache-control')).toBe('no-store')
+    expect(await response.json()).toMatchObject({
+      jsonrpc: '2.0',
+      error: { code: -32000 },
+      id: null,
+    })
+    expect(upstream).not.toHaveBeenCalled()
+  })
+
+  it('rejects oversized streamed /mcp POST payloads with 413 without Content-Length and stops reading', async () => {
+    const upstream = calendarFixture()
+    const app = createApp({
+      calendarClient: createCalendarClient({
+        baseUrl: 'https://origin.example/',
+        secret: 'fixture-secret',
+        fetch: upstream,
+      }),
+      retryAfter: async () => undefined,
+    })
+
+    let chunksSent = 0
+    const chunk = new Uint8Array(8 * 1024).fill(0x20)
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        chunksSent += 1
+        if (chunksSent <= 20) {
+          controller.enqueue(chunk)
+        } else {
+          controller.close()
+        }
+      },
+    })
+
+    const request = new Request('http://localhost/mcp', {
+      method: 'POST',
+      headers: mcpHeaders,
+      body: stream,
+      duplex: 'half',
+    } as RequestInit)
+
+    const response = await app.request(request)
+
+    expect(response.status).toBe(413)
+    expect(response.headers.get('cache-control')).toBe('no-store')
+    expect(chunksSent).toBeLessThan(20)
+    expect(upstream).not.toHaveBeenCalled()
+  })
 })

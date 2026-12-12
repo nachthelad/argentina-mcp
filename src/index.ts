@@ -6,8 +6,43 @@ import { registerIndexTools } from './index-tools.js'
 import { createRateLimiter } from './rate-limit.js'
 import { registerCalendarTools } from './tools.js'
 
+const MAX_MCP_BODY_BYTES = 32 * 1024
+
 function jsonRpcError(code: number, message: string) {
   return { jsonrpc: '2.0' as const, error: { code, message }, id: null }
+}
+
+async function readBodyWithinLimit(request: Request, maxBytes: number): Promise<Uint8Array<ArrayBuffer> | undefined> {
+  const declared = Number(request.headers.get('content-length'))
+  if (Number.isFinite(declared) && declared > maxBytes) {
+    await request.body?.cancel().catch(() => {})
+    return undefined
+  }
+  if (!request.body) return new Uint8Array(0)
+  const reader = request.body.getReader()
+  const chunks: Uint8Array[] = []
+  let received = 0
+  try {
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) break
+      received += value.byteLength
+      if (received > maxBytes) {
+        await reader.cancel().catch(() => {})
+        return undefined
+      }
+      chunks.push(value)
+    }
+  } finally {
+    reader.releaseLock()
+  }
+  const body = new Uint8Array(received)
+  let offset = 0
+  for (const chunk of chunks) {
+    body.set(chunk, offset)
+    offset += chunk.byteLength
+  }
+  return body
 }
 
 function isJsonArray(bytes: Uint8Array) {
@@ -65,7 +100,14 @@ export function createApp(options: {
         'Cache-Control': 'no-store',
       })
     }
-    const body = new Uint8Array(await request.arrayBuffer())
+    const body = await readBodyWithinLimit(request, MAX_MCP_BODY_BYTES)
+    if (body === undefined) {
+      return context.json(
+        jsonRpcError(-32000, `Payload Too Large: Request body must not exceed ${MAX_MCP_BODY_BYTES} bytes.`),
+        413,
+        { 'Cache-Control': 'no-store' },
+      )
+    }
     if (isJsonArray(body)) {
       return context.json(
         jsonRpcError(-32600, 'Invalid Request: JSON-RPC batch requests are not supported.'),
